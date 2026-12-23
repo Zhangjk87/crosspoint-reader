@@ -423,6 +423,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Frontlight quick-panel state. Category-less SettingsList entries persist
   // these without adding them to the regular Settings screen.
   uint8_t frontlightBrightness = 60;
+  uint8_t pageTurnSpeed = 0;  // custom: 0 standard, 1 fast, 2 fastest
   // custom: warm light schedule, in hours of the day. The same start and end turns it off.
   uint8_t warmLightStart = 20;
   uint8_t warmLightEnd = 7;

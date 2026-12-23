@@ -1,0 +1,61 @@
+diff --git a/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.cpp b/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.cpp
+index be09701d..c5fa842b 100644
+--- a/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.cpp
++++ b/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.cpp
+@@ -104,6 +104,19 @@ constexpr TextWaveform kProNormal = {{0x00, 0x01, 0x04, 0x01, 0x0C, 0x01, 0x00,
+ // Same shift on periodic turns. Held white still gets W2 at frames 7-8.
+ constexpr TextWaveform kProPeriodic = {{0x00, 0x01, 0x04, 0x01, 0x02, 0x01, 0x00, 0x0A, 0x01, 0x01, 0x00, 0x01},
+                                        {{0x2A, 0xA0}, {0x02, 0x00}, {0x58, 0x00}, {0x55, 0x40}}};
++// Custom shorter page turns: only the long black and white phase loses frames,
++// so black and white keep equal opposite drive and gray keeps B5 W1.
++// Fast: black and white 11 frames. Fastest: 7, and 9 on periodic turns.
++constexpr TextWaveform kProNormalFast[2] = {
++    {{0x00, 0x01, 0x04, 0x01, 0x05, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01},
++     {{0x2A, 0x80}, {0x00, 0x00}, {0x58, 0x00}, {0x55, 0x00}}},
++    {{0x00, 0x01, 0x04, 0x01, 0x01, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01},
++     {{0x2A, 0x80}, {0x00, 0x00}, {0x58, 0x00}, {0x55, 0x00}}}};
++constexpr TextWaveform kProPeriodicFast[2] = {
++    {{0x00, 0x01, 0x04, 0x01, 0x02, 0x01, 0x00, 0x03, 0x01, 0x01, 0x00, 0x01},
++     {{0x2A, 0xA0}, {0x02, 0x00}, {0x58, 0x00}, {0x55, 0x40}}},
++    {{0x00, 0x01, 0x04, 0x01, 0x02, 0x01, 0x00, 0x01, 0x01, 0x01, 0x00, 0x01},
++     {{0x2A, 0xA0}, {0x02, 0x00}, {0x58, 0x00}, {0x55, 0x40}}}};
+ #endif
+ 
+ // OEM XTF_PRE_BW_MID conditioning waveform. Each row is command-prefixed:
+@@ -119,6 +132,10 @@ const uint8_t kGrayPreBwMid[5][43] = {
+ };
+ }  // namespace
+ 
++#if FREEINK_DEVICE_X4PRO
++uint8_t customTextSpeed = 0;  // 0 standard, 1 fast, 2 fastest; set by the application
++#endif
++
+ const Uc8179Config& uc8179DefaultConfig() {
+   static const Uc8179Config cfg = {
+       0x3F,                      // psr0: 0x3B + SHL for FreeInk's framebuffer orientation;
+@@ -813,6 +830,10 @@ void Uc8179Driver::displayTextPage(EpdBus& bus, bool turnOff) {
+   if (BoardConfig::isX4Pro()) {
+     if (page == Page::Normal) waveform = &kProNormal;
+     if (page == Page::Periodic) waveform = &kProPeriodic;
++    if (const uint8_t speed = customTextSpeed; speed == 1 || speed == 2) {
++      if (page == Page::Normal) waveform = &kProNormalFast[speed - 1];
++      if (page == Page::Periodic) waveform = &kProPeriodicFast[speed - 1];
++    }
+   }
+ #endif
+   const uint8_t* profile = page == Page::Clean      ? kTextUc8279Clean
+diff --git a/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.h b/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.h
+index 501e94d0..dd5493fd 100644
+--- a/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.h
++++ b/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.h
+@@ -22,6 +22,10 @@
+ 
+ namespace freeink {
+ 
++#if FREEINK_DEVICE_X4PRO
++extern uint8_t customTextSpeed;
++#endif
++
+ struct Uc8179Config {
+   // PSR (0x00) byte 0, as written at INIT. The OEM writes 0x3B here (REG bit5=1)
+   // and re-asserts (psr0 & 0xDF)=0x1B (REG=0 -> OTP LUTs) just before every PON.

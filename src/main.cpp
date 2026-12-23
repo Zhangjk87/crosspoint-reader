@@ -1218,7 +1218,7 @@ void loop() {
     powerManager.setPowerSaving(false);  // Restore normal CPU frequency on user activity
   }
 
-  custom_device::followSchedule();
+  custom_device::applySettings();
   if (custom_device::handleTouchLockChord(mappedInputManager)) return;
 
   static bool screenshotButtonsReleased = true;

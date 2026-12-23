@@ -49,6 +49,11 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
                          {StrId::STR_PAGES_1, StrId::STR_PAGES_5, StrId::STR_PAGES_10, StrId::STR_PAGES_15,
                           StrId::STR_PAGES_30, StrId::STR_NEVER},
                          "refreshFrequency", StrId::STR_CAT_DISPLAY));
+#if FREEINK_DEVICE_X4PRO
+  emit(SettingInfo::Enum(StrId::STR_PAGE_TURN_SPEED, &CrossPointSettings::pageTurnSpeed,
+                         {StrId::STR_SPEED_STANDARD, StrId::STR_SPEED_FAST, StrId::STR_SPEED_FASTEST}, "pageTurnSpeed",
+                         StrId::STR_CAT_DISPLAY));
+#endif
   emit(SettingInfo::Enum(StrId::STR_UI_THEME, &CrossPointSettings::uiTheme, homeThemeValues(), "uiTheme",
                          StrId::STR_CAT_DISPLAY));
   if (!BoardConfig::hasTouch()) {

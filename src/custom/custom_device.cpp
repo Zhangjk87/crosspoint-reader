@@ -9,6 +9,12 @@
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
 
+#if FREEINK_DEVICE_X4PRO
+namespace freeink {
+extern uint8_t customTextSpeed;  // added to the display driver by scripts/patch_freeink_sdk.py
+}
+#endif
+
 namespace custom_device {
 
 namespace {
@@ -43,7 +49,10 @@ uint8_t warmthToStore(const uint8_t shown, const uint8_t daytime) {
   return shown == warmthNow(daytime) ? daytime : shown;
 }
 
-void followSchedule() {
+void applySettings() {
+#if FREEINK_DEVICE_X4PRO
+  freeink::customTextSpeed = SETTINGS.pageTurnSpeed;
+#endif
   static unsigned long checkedAt = 0;
   static int applied = -1;
   if (applied >= 0 && millis() - checkedAt < 5000) return;
