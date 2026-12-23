@@ -462,6 +462,17 @@ bool EpubReaderActivity::anyButtonPressed() const {
   return false;
 }
 
+// custom: once the reader has rested on a page, finish the shortened page turn.
+void EpubReaderActivity::settlePageTick() {
+  constexpr unsigned long kSettleAfterMs = 1000;
+  if (settledRenderMs == lastRenderCompleteMs || millis() - lastRenderCompleteMs < kSettleAfterMs) return;
+  if (buttonContactClosed() || anyButtonPressed() || pendingManualTurn != 0) return;
+  RenderLock lock(RenderLock::Mode::Try);
+  if (!lock.ownsLock() || overlay != Overlay::None) return;
+  settledRenderMs = lastRenderCompleteMs;
+  if (display.settleTextPage()) LOG_DBG("CUSTOM", "Settling the page");
+}
+
 bool EpubReaderActivity::backgroundBuildTick() {
   RenderLock lock(RenderLock::Mode::Try);
   // Not under an open toolbar or panel: those repaint straight onto the page in the framebuffer.
@@ -1148,6 +1159,7 @@ void EpubReaderActivity::loop() {
   nextTriggered = nextTriggered || touch.next;
   if (!prevTriggered && !nextTriggered) {
     // Nothing to act on in this frame: build more of the chapter or prewarm ahead.
+    settlePageTick();
     if (!backgroundBuildTick()) {
       idlePrewarmTick();
     }

@@ -1,5 +1,51 @@
+diff --git a/libs/display/FreeInkDisplay/include/FreeInkDisplay.h b/libs/display/FreeInkDisplay/include/FreeInkDisplay.h
+index 08ca35ec..b76df104 100644
+--- a/libs/display/FreeInkDisplay/include/FreeInkDisplay.h
++++ b/libs/display/FreeInkDisplay/include/FreeInkDisplay.h
+@@ -156,6 +156,8 @@ class FreeInkDisplay {
+   // grayscale. Available in both buffer modes (CrossPoint's dual-buffer HAL
+   // wraps it directly).
+   void cleanupGrayscaleBuffers(const uint8_t* bwBuffer);
++  // Custom: drives the rest of a shortened page turn without waiting for it. Call it with the reader idle.
++  bool settleTextPage();
+ #ifndef EINK_DISPLAY_SINGLE_BUFFER_MODE
+   // Restore controller RAM and frameBuffer to the BW baseline after grayscale.
+   // frameBufferActive is the only valid source: the caller is always inside a
+diff --git a/libs/display/FreeInkDisplay/src/FreeInkDisplay.cpp b/libs/display/FreeInkDisplay/src/FreeInkDisplay.cpp
+index eee03c78..aa6d9569 100644
+--- a/libs/display/FreeInkDisplay/src/FreeInkDisplay.cpp
++++ b/libs/display/FreeInkDisplay/src/FreeInkDisplay.cpp
+@@ -1155,6 +1155,15 @@ bool FreeInkDisplay::supportsStripGrayscale() const { return grayscaleCapabiliti
+ 
+ bool FreeInkDisplay::combinesGrayscaleBase() const { return grayscaleCapabilities().base == GrayscaleBase::Combined; }
+ 
++bool FreeInkDisplay::settleTextPage() {
++  if (!_driver) return false;
++  DisplayPmLock pmLock;
++  syncPendingAsync();
++  if (!_driver->settleTextPage(_bus)) return false;
++  _refreshPending = true;
++  return true;
++}
++
+ void FreeInkDisplay::cleanupGrayscaleBuffers(const uint8_t* bwBuffer) {
+   cancelGrayscalePass();
+   DisplayPmLock pmLock;
+diff --git a/libs/display/FreeInkDisplay/src/driver/PanelDriver.h b/libs/display/FreeInkDisplay/src/driver/PanelDriver.h
+index 0e9ecf8d..a328c9c6 100644
+--- a/libs/display/FreeInkDisplay/src/driver/PanelDriver.h
++++ b/libs/display/FreeInkDisplay/src/driver/PanelDriver.h
+@@ -217,6 +217,8 @@ class PanelDriver {
+   // True after displayGray() returned with its waveform still running; the
+   // facade then completes it through displayFinish() before the next bus op.
+   virtual bool grayRefreshInFlight() const { return false; }
++  // Custom: starts the rest of a shortened page turn's drive. False when nothing is owed.
++  virtual bool settleTextPage(EpdBus&) { return false; }
+   // Diagnostic four-gray comparison. The full frame is first rendered with
+   // the controller's flashing OTP waveform; `custom*` is then rebuilt with the
+   // driver's non-flashing grayscale path. Default drivers keep the OTP frame.
 diff --git a/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.cpp b/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.cpp
-index be09701d..74687ee4 100644
+index be09701d..15ef3d6d 100644
 --- a/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.cpp
 +++ b/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.cpp
 @@ -104,6 +104,35 @@ constexpr TextWaveform kProNormal = {{0x00, 0x01, 0x04, 0x01, 0x0C, 0x01, 0x00,
@@ -82,17 +128,58 @@ index be09701d..74687ee4 100644
    bus.cmd(0x20);
    bus.data(row, GRAY_LUT_LEN);
    for (unsigned r = 0; r < 4; ++r) {
-@@ -859,6 +908,9 @@ void Uc8179Driver::displayTextPage(EpdBus& bus, bool turnOff) {
+@@ -859,6 +908,10 @@ void Uc8179Driver::displayTextPage(EpdBus& bus, bool turnOff) {
    // planes are already in controller RAM; a failed refresh discards it.
    int doses[4];
    textProfileDoses(profile, doses);
 +#if FREEINK_DEVICE_X4PRO
 +  if (customFast) customDoses(*waveform, doses);
++  _settleFrames = customFast ? static_cast<uint8_t>(18 - doses[0]) : 0;
 +#endif
    _textAa.finish(doses[0], doses[1], doses[2], doses[3]);
    _textPolicy.shown(page);
    _grayRefreshedOnce = true;
-@@ -881,6 +933,13 @@ void Uc8179Driver::finishTextPage(EpdBus& bus) {
+@@ -877,10 +930,53 @@ void Uc8179Driver::displayTextPage(EpdBus& bus, bool turnOff) {
+   }
+ }
+ 
++// A shortened page turn gives black and white less than the standard 18 frames
++// and leaves a shadow. This drives the same pixels the same way for the rest.
++bool Uc8179Driver::settleTextPage(EpdBus& bus) {
++#if FREEINK_DEVICE_X4PRO
++  const uint8_t frames = _settleFrames;
++  _settleFrames = 0;
++  // _textAaRestoreOwed: the shown page is still the one the text planes describe.
++  if (frames == 0 || _pendingText || _pendingRefresh || !_isScreenOn || !_textAaRestoreOwed || !_textAa.onPanel() ||
++      _textAa.active() || !_textAa.pageValid()) {
++    return false;
++  }
++  bus.waitBusy("8179 settle ready");
++  streamPlane(bus, CMD_DTM1, _textAa.low());
++  streamPlane(bus, CMD_DTM2, _textAa.high());
++  uint8_t row[GRAY_LUT_LEN] = {0x00, static_cast<uint8_t>(frames * 2), 0x02, 0x00, 0x00, 0x01};
++  row[11] = 0x01;
++  constexpr uint8_t kLevels[5] = {0x00, 0x80, 0x00, 0x00, 0x40};  // VCOM, white, hold, gray, black
++  for (unsigned r = 0; r < 5; ++r) {
++    row[0] = kLevels[r];
++    bus.cmd(static_cast<uint8_t>(0x20 + r));
++    bus.data(row, GRAY_LUT_LEN);
++  }
++  bus.cmd(CMD_PLL_CONTROL);
++  bus.data(PLL_100_HZ);
++  _customPll = true;
++  // The page turn left the panel setting, VCOM and border as needed.
++  bus.cmd(CMD_DISPLAY_REFRESH);
++  _textAa.finish(frames, 0, 0, -frames);
++  _pendingText = true;
++  return true;
++#else
++  (void)bus;
++  return false;
++#endif
++}
++
+ void Uc8179Driver::finishTextPage(EpdBus& bus) {
    if (!_pendingText) return;
    _pendingText = false;
    bus.waitRefreshComplete("UC8179 one-pass text AA");
@@ -107,7 +194,7 @@ index be09701d..74687ee4 100644
      _textAa.invalidate();
      _needFullClear = true;
 diff --git a/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.h b/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.h
-index 501e94d0..0dc19584 100644
+index 501e94d0..95ae9bdb 100644
 --- a/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.h
 +++ b/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.h
 @@ -22,6 +22,10 @@
@@ -121,11 +208,32 @@ index 501e94d0..0dc19584 100644
  struct Uc8179Config {
    // PSR (0x00) byte 0, as written at INIT. The OEM writes 0x3B here (REG bit5=1)
    // and re-asserts (psr0 & 0xDF)=0x1B (REG=0 -> OTP LUTs) just before every PON.
-@@ -209,6 +213,7 @@ class Uc8179Driver : public PanelDriver {
+@@ -87,6 +91,7 @@ class Uc8179Driver : public PanelDriver {
+   void displayFinish(EpdBus& bus, const uint8_t* fb) override;
+   bool supportsAsyncDisplay() const override { return true; }
+   bool grayRefreshInFlight() const override { return _pendingText; }
++  bool settleTextPage(EpdBus& bus) override;
+ 
+   void requestResync(uint8_t settlePasses) override;
+   void skipInitialResync() override;
+@@ -209,6 +214,8 @@ class Uc8179Driver : public PanelDriver {
  
    // Async split state (see Uc8279Driver for the contract).
    bool _pendingRefresh = false;
 +  bool _customPll = false;
++  uint8_t _settleFrames = 0;  // 20 ms black and white frames the shown page still lacks
    bool _pendingText = false;  // one-pass text waveform started, not yet waited out
    bool _pendingTurnOff = false;
    bool _pendingPartial = false;  // this refresh used the PTIN/PTOUT partial path
+diff --git a/libs/display/FreeInkDisplay/src/driver/X4ProTextAa.h b/libs/display/FreeInkDisplay/src/driver/X4ProTextAa.h
+index 23943e1b..0f9dd43f 100644
+--- a/libs/display/FreeInkDisplay/src/driver/X4ProTextAa.h
++++ b/libs/display/FreeInkDisplay/src/driver/X4ProTextAa.h
+@@ -109,6 +109,7 @@ public:
+   // HoldBlack passes also hold a pixel that stays gray.
+   void setPassHoldsGray(bool on) { _passHoldsGray = on; }
+   bool active() const { return _active; }
++  bool pageValid() const { return _pageValid; }
+   bool onPanel() const { return _onPanel; }
+   bool windowActive() const { return _active && _window.endRow != 0; }
+   const uint8_t *base() const { return _storage; }

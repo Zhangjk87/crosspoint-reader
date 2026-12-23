@@ -65,6 +65,7 @@ class EpubReaderActivity final : public ReaderActivity {
   int idlePrewarmOffset = 0;
   bool idlePrewarmBackward = false;
   unsigned long lastRenderCompleteMs = 0;
+  unsigned long settledRenderMs = 0;  // custom: the render settlePageTick() last handled
   bool bookmarkRemoved = false;
   std::vector<BookmarkEntry> cachedBookmarks;
   bool recentsEntryRemoved = false;
@@ -162,6 +163,7 @@ class EpubReaderActivity final : public ReaderActivity {
   // BACKGROUND_BUILD_PAGES_PER_TICK pages (one 1 KB parse step may add more) and hands the loop
   // back as soon as a button is down, so a short press is seen before more pages are built.
   // Returns true if a repaint was requested (caller should skip idle prewarm for this frame).
+  void settlePageTick();  // custom
   bool backgroundBuildTick();
   void idlePrewarmTick();
   bool anyButtonPressed() const;
