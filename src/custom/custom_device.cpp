@@ -1,6 +1,7 @@
 #include "custom_device.h"
 
 #include <HalClock.h>
+#include <HalFrontlight.h>
 #include <HalGPIO.h>
 #include <HalStorage.h>
 #include <Logging.h>
@@ -31,15 +32,27 @@ bool isNight() {
   struct tm local;
   // An unset clock reads as a year long before this firmware existed.
   if (!halClock.localTime(local) || local.tm_year < 2026 - 1900) return false;
-  return custom_config::isNightHour(config(), local.tm_hour);
+  return custom_config::isNightHour(SETTINGS.warmLightStart, SETTINGS.warmLightEnd, local.tm_hour);
 }
 
 }  // namespace
 
-uint8_t warmthNow(const uint8_t daytime) { return isNight() ? config().nightWarmth : daytime; }
+uint8_t warmthNow(const uint8_t daytime) { return isNight() ? SETTINGS.warmLightWarmth : daytime; }
 
 uint8_t warmthToStore(const uint8_t shown, const uint8_t daytime) {
   return shown == warmthNow(daytime) ? daytime : shown;
+}
+
+void followSchedule() {
+  static unsigned long checkedAt = 0;
+  static int applied = -1;
+  if (applied >= 0 && millis() - checkedAt < 5000) return;
+  checkedAt = millis();
+  const int scheduled = warmthNow(SETTINGS.frontlightWarmth);
+  if (applied >= 0 && applied != scheduled && Frontlight.present() && Frontlight.isOn()) {
+    Frontlight.setWarmth(static_cast<uint8_t>(scheduled));
+  }
+  applied = scheduled;
 }
 
 bool handleTouchLockChord(MappedInputManager& input) {

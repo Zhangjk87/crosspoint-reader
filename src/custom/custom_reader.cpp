@@ -1,6 +1,8 @@
 #include "custom_reader.h"
 
 #include <Epub.h>
+#include <Epub/Page.h>
+#include <Epub/Section.h>
 #include <HalStorage.h>
 #include <Logging.h>
 
@@ -76,6 +78,20 @@ bool State::findNextVolume(const std::string& bookPath) {
     }
   }
   return nextVolumeReady();
+}
+
+std::unique_ptr<Page> firstPageOf(const std::shared_ptr<Epub>& epub, const int spine, GfxRenderer& renderer,
+                                  const ReaderRenderSpec& spec, bool (*yieldNow)()) {
+  constexpr int kPages = 4;
+  if (!epub || spine < 0 || spine >= epub->getSpineItemsCount()) return nullptr;
+  // Destroying the section keeps its finished pages on the SD card, also when the build stopped early.
+  Section next(epub, spine, renderer);
+  if (!next.loadSectionFile(spec)) {
+    const auto start = millis();
+    if (!next.startBuild(spec) || !next.buildSomeMore(kPages, yieldNow)) return nullptr;
+    LOG_INF("CUSTOM", "Prepared chapter %d: %u pages in %lums", spine, next.pageCount, millis() - start);
+  }
+  return next.pageCount > 0 ? next.loadPage(0) : nullptr;
 }
 
 }  // namespace custom_reader

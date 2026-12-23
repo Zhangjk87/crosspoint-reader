@@ -61,6 +61,13 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
 #if FREEINK_CAP_FRONTLIGHT
   emit(SettingInfo::Toggle(StrId::STR_RESTORE_LIGHT_ON_WAKE, &CrossPointSettings::frontlightRestoreOnWake,
                            "frontlightRestoreOnWake", StrId::STR_CAT_DISPLAY));
+  // custom: warm light schedule
+  emit(SettingInfo::Value(StrId::STR_WARM_LIGHT_START, &CrossPointSettings::warmLightStart, {0, 23, 1},
+                          "warmLightStart", StrId::STR_CAT_DISPLAY));
+  emit(SettingInfo::Value(StrId::STR_WARM_LIGHT_END, &CrossPointSettings::warmLightEnd, {0, 23, 1}, "warmLightEnd",
+                          StrId::STR_CAT_DISPLAY));
+  emit(SettingInfo::Value(StrId::STR_WARM_LIGHT_WARMTH, &CrossPointSettings::warmLightWarmth, {0, 100, 5},
+                          "warmLightWarmth", StrId::STR_CAT_DISPLAY));
 #endif
   // Night mode = inverted output polarity everywhere (ActivityManager
   // applies it to every activity), so it lives in the Display category.

@@ -314,6 +314,9 @@ inline bool isHiddenOnDevice(const SettingInfo& s) {
     case StrId::STR_FRONTLIGHT:
       return !Frontlight.present();
     case StrId::STR_WARMTH:
+    case StrId::STR_WARM_LIGHT_START:
+    case StrId::STR_WARM_LIGHT_END:
+    case StrId::STR_WARM_LIGHT_WARMTH:
       return !Frontlight.present() || !Frontlight.hasColorTemperature();
     case StrId::STR_NIGHT_MODE:
       return slideSwitchOwns(CrossPointSettings::SLIDE_SWITCH_NIGHT_MODE);

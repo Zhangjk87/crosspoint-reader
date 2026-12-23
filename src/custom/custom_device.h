@@ -12,6 +12,8 @@ const custom_config::Config& config();
 
 // Night Shift: the warmth to use now, `daytime` outside the night hours or without a set clock.
 uint8_t warmthNow(uint8_t daytime);
+// Call from the main loop: changes a lit light when the schedule or its settings change.
+void followSchedule();
 // The warmth to store when the light panel closes: an untouched night preset keeps `daytime`.
 uint8_t warmthToStore(uint8_t shown, uint8_t daytime);
 

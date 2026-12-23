@@ -2,10 +2,14 @@
 
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 
 class Epub;
+class GfxRenderer;
+class Page;
+struct ReaderRenderSpec;
 
 namespace custom_reader {
 
@@ -63,5 +67,10 @@ class State {
 // its last upload. Kept on the SD card, so reading done offline is still uploaded on a later sleep.
 bool hasUnsyncedReading(const std::string& cachePath);
 void markSynced(const std::string& cachePath);
+
+// First page of a chapter that is not open yet, or null. Lays out its first pages if they are not on
+// the SD card, stopping early once yieldNow returns true. Call with the render lock held.
+std::unique_ptr<Page> firstPageOf(const std::shared_ptr<Epub>& epub, int spine, GfxRenderer& renderer,
+                                  const ReaderRenderSpec& spec, bool (*yieldNow)());
 
 }  // namespace custom_reader

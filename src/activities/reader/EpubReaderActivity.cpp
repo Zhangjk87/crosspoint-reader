@@ -535,13 +535,25 @@ void EpubReaderActivity::idlePrewarmTick() {
 
   const int step = idlePrewarmOffset + 1;
   const int targetPage = idlePrewarmBackward ? section->currentPage - step : section->currentPage + step;
-  if (targetPage < 0 || targetPage >= static_cast<int>(section->pageCount)) {
+  // custom: after a chapter's last page, prepare the first page of the next one.
+  const bool nextChapter = targetPage >= static_cast<int>(section->pageCount);
+  if (targetPage < 0 || (nextChapter && (section->isPartial() || bleturner::holdsHeap() || !buildTickHeapGate()))) {
     idlePrewarmOffset = maxLookahead;
     return;
   }
 
   HalPowerManager::Lock powerLock;
-  if (const auto p = section->loadPage(targetPage)) {
+  const uint32_t loansBefore = renderer.frameBufferLoanCount();
+  const auto p = nextChapter
+                     ? custom_reader::firstPageOf(epub, currentSpineIndex + 1, renderer,
+                                                  SETTINGS.readerRenderSpec(buildViewportWidth, buildViewportHeight),
+                                                  &buttonContactClosed)
+                     : section->loadPage(targetPage);
+  if (renderer.frameBufferLoanCount() != loansBefore) {
+    pageBufferStale = true;
+    requestUpdate();
+  }
+  if (p) {
     const auto t0 = millis();
     auto scope = fcm->createPrewarmScope(true);
     p->render(renderer, SETTINGS.getReaderFontId(), 0, 0);

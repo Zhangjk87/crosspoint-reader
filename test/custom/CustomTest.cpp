@@ -37,20 +37,19 @@ TEST(CustomVolume, FindsOnlyTheNextVolumeOfTheSameNovel) {
 }
 
 TEST(CustomConfig, ReadsValidValuesAndKeepsDefaults) {
-  const auto config = custom_config::parse("night_start=21\r\nnight_end=6\nnight_warmth=999\nother=1\nbroken");
-  EXPECT_EQ(config.nightStart, 21);
-  EXPECT_EQ(config.nightEnd, 6);
-  EXPECT_EQ(config.nightWarmth, 85);
+  EXPECT_EQ(custom_config::parse("other=1\r\ndownload_hours=12\nbroken").downloadHours, 12);
+  EXPECT_EQ(custom_config::parse("download_hours=999").downloadHours, 5);
 }
 
 TEST(CustomConfig, NightHoursCrossMidnight) {
-  const custom_config::Config config;
-  EXPECT_FALSE(custom_config::isNightHour(config, 19));
-  EXPECT_TRUE(custom_config::isNightHour(config, 20));
-  EXPECT_TRUE(custom_config::isNightHour(config, 0));
-  EXPECT_TRUE(custom_config::isNightHour(config, 6));
-  EXPECT_FALSE(custom_config::isNightHour(config, 7));
-  EXPECT_FALSE(custom_config::isNightHour(custom_config::parse("night_start=8\nnight_end=8"), 8));
+  EXPECT_FALSE(custom_config::isNightHour(20, 7, 19));
+  EXPECT_TRUE(custom_config::isNightHour(20, 7, 20));
+  EXPECT_TRUE(custom_config::isNightHour(20, 7, 0));
+  EXPECT_TRUE(custom_config::isNightHour(20, 7, 6));
+  EXPECT_FALSE(custom_config::isNightHour(20, 7, 7));
+  EXPECT_TRUE(custom_config::isNightHour(1, 5, 4));
+  EXPECT_FALSE(custom_config::isNightHour(1, 5, 5));
+  EXPECT_FALSE(custom_config::isNightHour(8, 8, 8));
 }
 
 TEST(CustomCjk, KeepsPunctuationOffTheWrongLineEdge) {

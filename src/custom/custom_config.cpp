@@ -19,18 +19,14 @@ Config parse(const std::string& text) {
     char* parsedEnd = nullptr;
     const long value = strtol(digits, &parsedEnd, 10);
     if (parsedEnd == digits || value < 0) continue;
-    if (key == "night_start" && value <= 23) config.nightStart = static_cast<uint8_t>(value);
-    if (key == "night_end" && value <= 23) config.nightEnd = static_cast<uint8_t>(value);
     if (key == "download_hours" && value <= 240) config.downloadHours = static_cast<uint8_t>(value);
-    if (key == "night_warmth" && value <= 100) config.nightWarmth = static_cast<uint8_t>(value);
   }
   return config;
 }
 
-bool isNightHour(const Config& config, const int hour) {
-  if (config.nightStart == config.nightEnd) return false;
-  if (config.nightStart < config.nightEnd) return hour >= config.nightStart && hour < config.nightEnd;
-  return hour >= config.nightStart || hour < config.nightEnd;
+bool isNightHour(const int start, const int end, const int hour) {
+  if (start <= end) return hour >= start && hour < end;
+  return hour >= start || hour < end;
 }
 
 }  // namespace custom_config
