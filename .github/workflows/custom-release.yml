@@ -1,0 +1,60 @@
+name: Custom X4 Pro release
+
+# Publishes an OTA update for the reader. Started by hand, and the publish job
+# waits for approval on the "ota-release" environment.
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: 'Custom build number, higher than the last release (e.g. 2)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check branch and build number
+        env:
+          BUILD: ${{ inputs.build }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/custom-x4pro
+          [[ "$BUILD" =~ ^[1-9][0-9]*$ ]]
+
+  ci:
+    needs: check
+    uses: ./.github/workflows/custom-ci.yml
+    with:
+      custom_build: ${{ inputs.build }}
+
+  publish:
+    needs: ci
+    runs-on: ubuntu-latest
+    environment: ota-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v4
+        with:
+          name: firmware-x4pro-custom
+          path: dist
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ inputs.build }}
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version = //p' platformio.ini | head -n1)"
+          tag="${version}+custom.${BUILD}"
+          asset="crosspoint-${tag}-x4pro.bin"
+          grep -aqF "$tag" dist/firmware.bin
+          mv dist/firmware.bin "$asset"
+          gh release create "$tag" "$asset" --draft --target "$GITHUB_SHA" --title "$tag" \
+            --notes "Custom X4 Pro build from ${GITHUB_SHA}."
+          # The reader looks for this exact name, so stop if GitHub changed it.
+          test "$(gh release view "$tag" --json assets --jq '.assets[0].name')" = "$asset"
+          gh release edit "$tag" --draft=false --latest

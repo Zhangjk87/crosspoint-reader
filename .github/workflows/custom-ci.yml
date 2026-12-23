@@ -1,0 +1,90 @@
+name: Custom X4 Pro CI
+
+on:
+  push:
+    branches: [custom-x4pro]
+  pull_request:
+    branches: [custom-x4pro]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        default: ''
+      custom_build:
+        type: string
+        default: '0'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.env }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        env: [x4pro, x4pro-custom]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
+          submodules: recursive
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+      - name: Install PlatformIO Core
+        run: |
+          # Same pins as upstream ci.yml.
+          uv pip install --system -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip
+          uv pip install --system -U "littlefs-python>=0.16.0" "fatfs-ng>=0.1.14" "pyyaml>=6.0.2" \
+            "rich-click>=1.8.6" "zopfli>=0.2.2" "intelhex>=2.3.0" "rich>=14.0.0" "urllib3<2" \
+            "cryptography>=45.0.3" "certifi>=2025.8.3" "ecdsa>=0.19.1" "bitstring>=4.3.1" \
+            "reedsolo>=1.5.3,<1.8" "esp-idf-size>=2.0.0" "esp-coredump>=1.14.0"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-x4pro-${{ hashFiles('platformio.ini', 'scripts/patch_pioarduino_cache.py') }}
+          restore-keys: pio-x4pro-
+      - name: Build
+        env:
+          CUSTOM_BUILD: ${{ inputs.custom_build || '0' }}
+        run: |
+          set -euo pipefail
+          pio pkg install -e ${{ matrix.env }}
+          uv pip install --python ~/.platformio/penv/bin/python "pioarduino==6.1.19"
+          pio run -e ${{ matrix.env }}
+      - uses: actions/upload-artifact@v6
+        with:
+          name: firmware-${{ matrix.env }}
+          path: .pio/build/${{ matrix.env }}/firmware.bin
+          if-no-files-found: error
+
+  unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
+          submodules: recursive
+      - run: sudo apt-get update && sudo apt-get install -y cmake ninja-build zlib1g-dev
+      - run: cmake -S test -B build/test -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build/test
+      - run: ctest --test-dir build/test --output-on-failure -j
+
+  clang-format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
+          submodules: recursive
+      - name: Check formatting
+        run: |
+          pipx install clang-format==21.1.8
+          ./bin/clang-format-fix
+          git diff --exit-code

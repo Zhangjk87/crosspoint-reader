@@ -17,9 +17,10 @@
 
 #include "FirmwareBoardTag.h"
 #include "FirmwareFlasher.h"
+#include "custom/custom_ota.h"
 
 namespace {
-constexpr char latestReleaseUrl[] = "https://api.github.com/repos/crosspoint-reader/crosspoint-reader/releases/latest";
+constexpr auto& latestReleaseUrl = custom_ota::kLatestReleaseUrl;
 }  // namespace
 
 OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
@@ -131,7 +132,7 @@ bool OtaUpdater::isUpdateNewer() const {
     return true;
   }
 
-  return false;
+  return custom_ota::isNewerBuild(latestVersion.c_str(), currentVersion);
 }
 
 const std::string& OtaUpdater::getLatestVersion() const { return latestVersion; }

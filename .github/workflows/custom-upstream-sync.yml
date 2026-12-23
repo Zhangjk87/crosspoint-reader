@@ -1,0 +1,60 @@
+name: Custom upstream release sync
+
+# Looks for a new stable CrossPoint release and opens a merge PR into
+# custom-x4pro. Never follows untagged upstream commits.
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  actions: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: custom-x4pro
+          fetch-depth: 0
+      - name: Merge the latest upstream release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          upstream=crosspoint-reader/crosspoint-reader
+          tag="$(gh api "repos/$upstream/releases/latest" --jq .tag_name)"
+          git fetch -q "https://github.com/$upstream.git" "refs/tags/$tag"
+          commit="$(git rev-parse 'FETCH_HEAD^{commit}')"
+          if git merge-base --is-ancestor "$commit" HEAD; then
+            echo "Already on $tag."; exit 0
+          fi
+          branch="sync/upstream-$tag"
+          title="Merge CrossPoint $tag"
+          if git ls-remote --exit-code origin "refs/heads/$branch" >/dev/null ||
+             [ "$(gh issue list --state all --search "in:title \"$title\"" --json number --jq length)" != 0 ]; then
+            echo "$tag is already being handled."; exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -c "$branch"
+          reason=''
+          if ! git merge --no-ff -m "$title" "$commit"; then
+            reason="It conflicts in: $(git diff --name-only --diff-filter=U | tr '\n' ' ')"
+            git merge --abort
+          elif ! git push origin "$branch"; then
+            reason='GitHub refused the push, which happens when a release changes workflow files.'
+          elif ! gh pr create --base custom-x4pro --head "$branch" --title "$title" \
+              --body "Automated merge of upstream release $tag. Test on the reader before releasing it over OTA."; then
+            reason="The merged branch $branch is pushed, but the PR could not be opened."
+          fi
+          if [ -n "$reason" ]; then
+            gh issue create --title "$title" --body "CrossPoint $tag is out and needs a manual merge PR. $reason"
+          else
+            # PRs opened with the workflow token do not start CI by themselves.
+            gh workflow run custom-ci.yml --ref "$branch"
+          fi
