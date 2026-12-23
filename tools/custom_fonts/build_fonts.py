@@ -6,6 +6,8 @@ wrapper renders at exact pixel sizes, applies a darkening gamma before the 2-bit
 quantization, and checks that every required character has ink.
 
 On the reader the sizes appear as points: 12 = 26 px, 13 = 27 px, 14 = 28 px.
+Sizes 8 and 10 are for titles and menus: without them Chinese in the status bar
+and the lists shows as replacement symbols (see docs/sd-card-fonts.md).
 
 Usage: python tools/custom_fonts/build_fonts.py --src FONT_DIR --out OUTPUT_DIR
 """
@@ -28,7 +30,7 @@ sys.path.insert(0, str(ROOT / "lib/EpdFont/scripts"))
 import fontconvert_sdcard as fc  # noqa: E402
 
 UNIHAN_URL = "https://www.unicode.org/Public/17.0.0/ucd/Unihan.zip"
-SIZES = {12: 26, 13: 27, 14: 28}  # point label -> pixels
+SIZES = {8: 17, 10: 21, 12: 26, 13: 27, 14: 28}  # point label -> pixels
 GAMMA = 1.45
 FALLBACK = "SourceHanSansSC-VF.ttf"
 FALLBACK_WEIGHT = 500
@@ -167,6 +169,7 @@ def main():
     parser.add_argument("--src", type=Path, required=True, help="folder with the downloaded source fonts")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--family", action="append", choices=FAMILIES, help="build only this family (repeatable)")
+    parser.add_argument("--size", type=int, action="append", choices=SIZES, help="build only this size (repeatable)")
     parser.add_argument("--gamma", type=float, default=GAMMA)
     parser.add_argument("--jobs", type=int, default=6)
     args = parser.parse_args()
@@ -182,7 +185,7 @@ def main():
         filename, weight, autohint = FAMILIES[family]
         font = instance(args.src, work, filename, weight)
         jobs += [(required, family, font, fallback, label, pixels, args.gamma, autohint, intervals, args.out)
-                 for label, pixels in SIZES.items()]
+                 for label, pixels in SIZES.items() if not args.size or label in args.size]
 
     failed = False
     with concurrent.futures.ProcessPoolExecutor(args.jobs) as pool:
