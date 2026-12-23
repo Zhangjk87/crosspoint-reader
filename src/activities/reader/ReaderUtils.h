@@ -13,6 +13,7 @@
 #include "HapticFeedback.h"
 #include "MappedInputManager.h"
 #include "activities/ActivityManager.h"
+#include "custom/custom_reader.h"
 
 namespace ReaderUtils {
 
@@ -142,7 +143,7 @@ inline TouchPageTurn detectTouchPageTurn(const GfxRenderer& renderer, const Mapp
   // the shared zones.
   const bool inverted = (SETTINGS.pageTurnGesture == CrossPointSettings::INVERTED_TAP ||
                          SETTINGS.previousPageGesture == CrossPointSettings::INVERTED_TAP) != rtlBook;
-  const bool nextZone = inverted ? x < (width * 2) / 3 : x >= width / 3;
+  const bool nextZone = inverted ? x < (width * 2) / 3 : custom_reader::inNextZone(x, y, width, height);
   result.next = nextTaps && (!prevTaps || nextZone);
   result.prev = prevTaps && (!nextTaps || !nextZone);
   result.heldMs = gpio.lastTouchHeldMs();

@@ -240,6 +240,7 @@ ClipSelectionActivity::Selection lookupReturnSelectionFor(const ClippingResult& 
 }  // namespace
 
 EpubReaderActivity::~EpubReaderActivity() {
+  if (epub) customState.flush(*epub);
   ImageBlock::setExtractor(nullptr, nullptr);
   // ActivityManager destroys activities with its RenderLock already held;
   // taking another here self-deadlocks (renderingMutex is non-recursive).
@@ -788,6 +789,16 @@ void EpubReaderActivity::loop() {
 
   rememberBookOnceRendered();
 
+  if (isAtEndOfBook() && customState.nextVolumeReady()) {
+    activityManager.goToReader(customState.nextVolume());
+    return;
+  }
+  {
+    RenderLock lock(RenderLock::Mode::Try);
+    if (lock.ownsLock() && customState.saveDue(millis())) customState.flush(*epub);
+  }
+  customPullOnWake();
+
   // The radio stopped for a chapter build: once the render task has let go of the lock, that page
   // is on screen; once the build tick below has finished the chapter, no parser is left alive and
   // the radio may start again.
@@ -1219,6 +1230,10 @@ void EpubReaderActivity::jumpToPercent(int percent) {
 }
 
 void EpubReaderActivity::applyProgressChange(const ProgressChangeResult& sync) {
+  {
+    RenderLock lock;
+    customState.remotePositionApplied();
+  }
   if (sync.hasVisibleTextOffset && sync.spineIndex >= 0 && sync.spineIndex < epub->getSpineItemsCount()) {
     RenderLock lock;
     clearDeferredReposition();
@@ -1711,6 +1726,10 @@ void EpubReaderActivity::render(RenderLock&& lock) {
     loadFailurePopup.processRender(renderer, mappedInput);
     return;
   }
+  if (isAtEndOfBook()) {
+    customState.flush(*epub);
+    if (customState.findNextVolume(epub->getPath())) return;  // loop() opens it
+  }
   ReaderActivity::render(std::move(lock));
 }
 
@@ -2091,7 +2110,10 @@ void EpubReaderActivity::renderBook() {
   const int estimatedTotalPages = section->estimatedTotalPages();
   if (currentSpineIndex != lastSavedSpineIndex || section->currentPage != lastSavedPage ||
       estimatedTotalPages != lastSavedPageCount) {
-    if (saveProgress(currentSpineIndex, section->currentPage, estimatedTotalPages)) {
+    const custom_reader::Position shown{currentSpineIndex, section->currentPage, estimatedTotalPages,
+                                        currentPageVisibleOffset};
+    if (customState.deferSave(*epub, shown, millis()) ||
+        saveProgress(currentSpineIndex, section->currentPage, estimatedTotalPages)) {
       lastSavedSpineIndex = currentSpineIndex;
       lastSavedPage = section->currentPage;
       lastSavedPageCount = estimatedTotalPages;
@@ -2211,6 +2233,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
                                         const int orientedMarginRight, const int orientedMarginBottom,
                                         const int orientedMarginLeft) {
   const ReaderUtils::ReaderRefreshScope readerRefresh;
+  if (customState.enteredChapter(currentSpineIndex)) pagesUntilFullRefresh = 1;
   const auto t0 = millis();
   const int fontId = SETTINGS.getReaderFontId();
   ImageBlock::clearRenderFailures();
@@ -3543,7 +3566,10 @@ void EpubReaderActivity::restoreSavedPosition() {
 
 void EpubReaderActivity::prepareForSleep() {
   ReaderActivity::prepareForSleep();
-  if (!epub || !KOREADER_STORE.getSyncOnSleep() || !KOREADER_STORE.hasCredentials()) return;
+  if (epub) customState.flush(*epub);
+  if (!epub || !custom_reader::hasUnsyncedReading(epub->getCachePath()) || !KOREADER_STORE.getSyncOnSleep() ||
+      !KOREADER_STORE.hasCredentials())
+    return;
   // Sync On Sleep runs after this activity is gone, so hand over the position now.
   // ActivityManager already holds the render lock here; taking it again would deadlock.
   CrossPointPosition position = getCurrentPosition();

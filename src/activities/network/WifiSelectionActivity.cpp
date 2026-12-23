@@ -15,6 +15,7 @@
 #include "WifiCredentialStore.h"
 #include "activities/util/KeyboardEntryActivity.h"
 #include "components/UITheme.h"
+#include "custom/custom_wake.h"
 #include "fontIds.h"
 #include "util/PluginEvents.h"
 
@@ -89,6 +90,7 @@ void WifiSelectionActivity::onPromptEvent(const fui::ActionEvent& event, void* u
 
 void WifiSelectionActivity::onEnter() {
   Activity::onEnter();
+  custom_wake::stop();
 
   // Load saved WiFi credentials - SD card operations need lock as we use SPI
   // for both

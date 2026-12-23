@@ -56,6 +56,9 @@
 #include "activities/ActivityManager.h"
 #include "activities/settings/SdFirmwareUpdateActivity.h"
 #include "components/UITheme.h"
+#include "custom/custom_device.h"
+#include "custom/custom_downloads.h"
+#include "custom/custom_wake.h"
 #include "fontIds.h"
 #include "network/CrossPointWebServer.h"
 #include "platform/UsbSerialJtagHandoff.h"
@@ -241,6 +244,7 @@ void restartToHomeAfterStorageHandoff() {
 void toggleFrontlight() {
   if (!Frontlight.present()) return;
   const bool lightOn = !Frontlight.isOn();
+  if (lightOn) Frontlight.setWarmth(custom_device::warmthNow(SETTINGS.frontlightWarmth));
   Frontlight.setOn(lightOn);
   SETTINGS.frontlightOn = lightOn ? 1 : 0;
   SETTINGS.saveToFile();
@@ -593,6 +597,7 @@ static bool holdSleepWhileUsbPowered() {
 void enterDeepSleep(bool fromTimeout = false) {
   HalPowerManager::Lock powerLock;  // Ensure we are at normal CPU frequency for sleep preparation
   APP_STATE.lastSleepFromReader = activityManager.isReaderActivity();
+  custom_wake::stop();
 
   // Light off first: plugin delivery and Sync On Sleep below can hold the device
   // awake for a long time. SETTINGS.frontlightOn keeps the preference for wake.
@@ -629,6 +634,8 @@ void enterDeepSleep(bool fromTimeout = false) {
   }
 
   syncBookOnSleep(bluetoothStopped);
+  if (bluetoothStopped && custom_downloads::due() && joinWifiForSleep(false)) custom_downloads::run();
+  custom_wake::noteSleep();
 
   // Tear down WiFi so the modem power domain isn't held alive across deep sleep.
   // Wake from deep sleep is effectively a chip reset, so no state needs to survive.
@@ -780,6 +787,7 @@ void setup() {
 
   APP_STATE.loadFromFile();
   const bool isSleepWake = wakeupReason == HalGPIO::WakeupReason::PowerButton;
+  if (isSleepWake) custom_wake::noteWake();
   const bool isPersistedSleepWake = isSleepWake && !APP_STATE.showBootScreen;
 
   if (recoveryFirmwareMode) {
@@ -873,7 +881,7 @@ void setup() {
                               : slideSwitchOwnsLight()
                                   ? gpio.isToggleSwitchOn()
                                   : (SETTINGS.frontlightOn != 0 && SETTINGS.frontlightRestoreOnWake != 0);
-  Frontlight.begin(SETTINGS.frontlightBrightness, SETTINGS.frontlightWarmth, restoreLightOn);
+  Frontlight.begin(SETTINGS.frontlightBrightness, custom_device::warmthNow(SETTINGS.frontlightWarmth), restoreLightOn);
   // No light to toggle: drop the action so single clicks do not wait for a double click.
   if (!Frontlight.present() && SETTINGS.doublePwrBtn == CrossPointSettings::PWR_FRONTLIGHT) {
     SETTINGS.doublePwrBtn = CrossPointSettings::IGNORE;
@@ -1209,6 +1217,8 @@ void loop() {
     lastActivityTime = millis();         // Reset inactivity timer
     powerManager.setPowerSaving(false);  // Restore normal CPU frequency on user activity
   }
+
+  if (custom_device::handleTouchLockChord(mappedInputManager)) return;
 
   static bool screenshotButtonsReleased = true;
   static bool screenshotComboActive = false;

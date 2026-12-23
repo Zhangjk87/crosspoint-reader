@@ -3,6 +3,7 @@
 #include <Utf8.h>
 
 #include "TokenBoundary.h"
+#include "custom_cjk.h"
 
 namespace CjkBreaks {
 
@@ -46,7 +47,7 @@ bool isNoBreakBeforeCjkPunctuation(const uint32_t cp) {
     case 0xFF5D:  // ｝
       return true;
     default:
-      return false;
+      return custom_cjk::noBreakBefore(cp);
   }
 }
 
@@ -73,7 +74,7 @@ bool isNoBreakAfterCjkPunctuation(const uint32_t cp) {
     case 0xFF5B:  // ｛
       return true;
     default:
-      return false;
+      return custom_cjk::noBreakAfter(cp);
   }
 }
 

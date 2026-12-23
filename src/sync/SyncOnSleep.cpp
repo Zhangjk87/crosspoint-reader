@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "SyncEngine.h"
+#include "custom/custom_reader.h"
 
 namespace {
 struct SleepBook {
@@ -123,5 +124,6 @@ void syncEngine::syncOnSleep() {
   }
   progress.document = remote.documentHash;
   const KOReaderSyncClient::Error result = push(progress);
+  if (result == KOReaderSyncClient::OK) custom_reader::markSynced(Epub(book.path, "/.crosspoint").getCachePath());
   LOG_INF("SYNC", "Sync on sleep: progress upload result=%d", result);
 }

@@ -18,6 +18,7 @@
 #include "components/icons/customListIcons.h"
 #include "components/icons/listIcons.h"
 #include "components/icons/readerToolbarIcons.h"
+#include "custom/custom_device.h"
 #include "util/SlideSwitch.h"
 
 namespace fui = freeink::ui;
@@ -88,6 +89,7 @@ void FrontlightPanelActivity::onEnter() {
 
 void FrontlightPanelActivity::persistLightSettings() {
   if (!Frontlight.present()) return;
+  const uint8_t warmth = custom_device::warmthToStore(this->warmth, SETTINGS.frontlightWarmth);
   // brightness/warmth are always restored unconditionally on boot (see
   // main.cpp), so they never diverge from SETTINGS at onEnter() — comparing
   // against SETTINGS here only fires on a genuine user change. lightOn has

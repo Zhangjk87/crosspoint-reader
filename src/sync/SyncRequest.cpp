@@ -5,6 +5,7 @@
 #include <KOReaderCredentialStore.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <custom_tls.h>
 #include <strings.h>
 
 #include <cstring>
@@ -66,6 +67,7 @@ bool SyncRequest::sendBody(const std::string& url, const size_t length, JsonDocu
 
 bool SyncRequest::transfer(const std::string& url, const char* method, const size_t payloadSize, JsonDocument& doc) {
   doc.clear();
+  custom_tls::secure(*http, url);
   if (!http->begin(url)) {
     LOG_ERR("SYNC", "Invalid sync URL");
     return false;
