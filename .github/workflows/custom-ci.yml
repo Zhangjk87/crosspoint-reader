@@ -54,8 +54,8 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: .cache
-          key: objects-${{ matrix.env }}-${{ github.run_id }}
-          restore-keys: objects-${{ matrix.env }}-
+          key: objects-env-${{ matrix.env }}-from-${{ github.run_id }}
+          restore-keys: objects-env-${{ matrix.env }}-from-
       - name: Build
         env:
           CUSTOM_BUILD: ${{ inputs.custom_build || '0' }}
