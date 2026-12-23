@@ -84,6 +84,9 @@ void HalDisplay::displayBufferAsync(HalDisplay::RefreshMode mode) {
 
 void HalDisplay::waitRefreshComplete() { einkDisplay.waitRefreshComplete(); }
 bool HalDisplay::settleTextPage() { return einkDisplay.settleTextPage(); }
+bool HalDisplay::preloadTextPage(const uint8_t* bw, const uint8_t* lsb, const uint8_t* msb) {
+  return einkDisplay.preloadTextPage(bw, lsb, msb);
+}
 
 bool HalDisplay::supportsAsyncRefresh() const { return einkDisplay.supportsAsyncRefresh(); }
 

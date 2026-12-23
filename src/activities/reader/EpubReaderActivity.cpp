@@ -474,6 +474,64 @@ void EpubReaderActivity::settlePageTick() {
   if (display.settleTextPage()) LOG_DBG("CUSTOM", "Settling the page");
 }
 
+// custom: once the page has settled, draw the next one apart from the framebuffer and send it to the
+// panel, one step per loop. Its turn still draws the page, and sends it again if anything differs.
+void EpubReaderActivity::preloadPageTick() {
+  if (settledRenderMs != lastRenderCompleteMs || preloadSentMs == lastRenderCompleteMs) return;
+  if (buttonContactClosed() || anyButtonPressed() || pendingManualTurn != 0) return;
+  RenderLock lock(RenderLock::Mode::Try);
+  if (!lock.ownsLock() || overlay != Overlay::None || !section || section->isBuilding()) return;
+  // Wait for idlePrewarmTick() to have loaded the next page's characters.
+  if (idlePrewarmSpine != currentSpineIndex || idlePrewarmPage != section->currentPage || idlePrewarmOffset < 1) return;
+
+  const int shown = section->currentPage;
+  const int target = shown + (idlePrewarmBackward ? -1 : 1);
+  const size_t planeBytes = static_cast<size_t>(renderer.getDisplayWidthBytes()) * renderer.getDisplayHeight();
+  if (preloadDrawnMs != lastRenderCompleteMs) {
+    preloadDrawnMs = lastRenderCompleteMs;
+    preloadSentMs = lastRenderCompleteMs;  // until the page is drawn
+    if (!SETTINGS.textAntiAliasing || pagesUntilFullRefresh <= 1 || target < 0 ||
+        target >= static_cast<int>(section->pageCount) || bleturner::linkNote() != bleturner::LinkNote::None) {
+      return;
+    }
+    if (!preloadPlanes) preloadPlanes = HalMemory::allocatePsram(3 * planeBytes);
+    const auto page = preloadPlanes ? section->loadPage(target) : nullptr;
+    if (!page || page->hasImages()) return;
+    HalPowerManager::Lock powerLock;
+    const auto start = millis();
+    const int fontId = SETTINGS.getReaderFontId();
+    const int rows = renderer.getDisplayHeight();
+    uint8_t* planes = preloadPlanes.get();
+    section->currentPage = target;  // the status bar shows it
+    updateBookmarkFlag();
+    renderer.setRenderMode(GfxRenderer::BW);
+    renderer.beginStripTarget(planes, 0, rows);
+    renderer.clearScreen();
+    drawClippingHighlights(*page, fontId, currentPageLinkMarginTop, currentPageLinkMarginLeft);
+    page->render(renderer, fontId, currentPageLinkMarginLeft, currentPageLinkMarginTop);
+    renderStatusBar();
+    renderer.endStripTarget();
+#ifdef BOARD_HAS_PSRAM
+    renderer.setRenderMode(GfxRenderer::GRAYSCALE_LSB);
+    renderer.beginGrayPairTarget(planes + planeBytes, planes + 2 * planeBytes, rows);
+    renderer.clearScreen(0x00);
+    page->render(renderer, fontId, currentPageLinkMarginLeft, currentPageLinkMarginTop);
+    renderer.endStripTarget();
+#endif
+    renderer.setRenderMode(GfxRenderer::BW);
+    section->currentPage = shown;
+    updateBookmarkFlag();
+    preloadSentMs = 0;
+    LOG_DBG("CUSTOM", "Drew page %d ahead in %lums", target, millis() - start);
+    return;
+  }
+  const uint8_t* planes = preloadPlanes.get();
+  if (display.preloadTextPage(planes, planes + planeBytes, planes + 2 * planeBytes)) {
+    preloadSentMs = lastRenderCompleteMs;
+    LOG_DBG("CUSTOM", "Sent page %d ahead", target);
+  }
+}
+
 bool EpubReaderActivity::backgroundBuildTick() {
   RenderLock lock(RenderLock::Mode::Try);
   // Not under an open toolbar or panel: those repaint straight onto the page in the framebuffer.
@@ -1163,6 +1221,7 @@ void EpubReaderActivity::loop() {
     settlePageTick();
     if (!backgroundBuildTick()) {
       idlePrewarmTick();
+      preloadPageTick();
     }
     return;
   }

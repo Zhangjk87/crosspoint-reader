@@ -1,24 +1,35 @@
 diff --git a/libs/display/FreeInkDisplay/include/FreeInkDisplay.h b/libs/display/FreeInkDisplay/include/FreeInkDisplay.h
-index 08ca35ec..b76df104 100644
+index 08ca35ec..796c7c11 100644
 --- a/libs/display/FreeInkDisplay/include/FreeInkDisplay.h
 +++ b/libs/display/FreeInkDisplay/include/FreeInkDisplay.h
-@@ -156,6 +156,8 @@ class FreeInkDisplay {
+@@ -156,6 +156,10 @@ class FreeInkDisplay {
    // grayscale. Available in both buffer modes (CrossPoint's dual-buffer HAL
    // wraps it directly).
    void cleanupGrayscaleBuffers(const uint8_t* bwBuffer);
 +  // Custom: drives the rest of a shortened page turn without waiting for it. Call it with the reader idle.
 +  bool settleTextPage();
++  // Custom: sends the page expected next ahead of its turn. False while a refresh runs: try again later.
++  bool preloadTextPage(const uint8_t* bw, const uint8_t* lsb, const uint8_t* msb);
  #ifndef EINK_DISPLAY_SINGLE_BUFFER_MODE
    // Restore controller RAM and frameBuffer to the BW baseline after grayscale.
    // frameBufferActive is the only valid source: the caller is always inside a
 diff --git a/libs/display/FreeInkDisplay/src/FreeInkDisplay.cpp b/libs/display/FreeInkDisplay/src/FreeInkDisplay.cpp
-index eee03c78..aa6d9569 100644
+index eee03c78..f691d0b7 100644
 --- a/libs/display/FreeInkDisplay/src/FreeInkDisplay.cpp
 +++ b/libs/display/FreeInkDisplay/src/FreeInkDisplay.cpp
-@@ -1155,6 +1155,15 @@ bool FreeInkDisplay::supportsStripGrayscale() const { return grayscaleCapabiliti
+@@ -1155,6 +1155,24 @@ bool FreeInkDisplay::supportsStripGrayscale() const { return grayscaleCapabiliti
  
  bool FreeInkDisplay::combinesGrayscaleBase() const { return grayscaleCapabilities().base == GrayscaleBase::Combined; }
  
++bool FreeInkDisplay::preloadTextPage(const uint8_t* bw, const uint8_t* lsb, const uint8_t* msb) {
++  if (!_driver || _inverted) return true;
++  if (refreshBusy()) return false;
++  DisplayPmLock pmLock;
++  syncPendingAsync();
++  _driver->preloadTextPage(_bus, bw, lsb, msb);
++  return true;
++}
++
 +bool FreeInkDisplay::settleTextPage() {
 +  if (!_driver) return false;
 +  DisplayPmLock pmLock;
@@ -32,20 +43,22 @@ index eee03c78..aa6d9569 100644
    cancelGrayscalePass();
    DisplayPmLock pmLock;
 diff --git a/libs/display/FreeInkDisplay/src/driver/PanelDriver.h b/libs/display/FreeInkDisplay/src/driver/PanelDriver.h
-index 0e9ecf8d..a328c9c6 100644
+index 0e9ecf8d..338e2382 100644
 --- a/libs/display/FreeInkDisplay/src/driver/PanelDriver.h
 +++ b/libs/display/FreeInkDisplay/src/driver/PanelDriver.h
-@@ -217,6 +217,8 @@ class PanelDriver {
+@@ -217,6 +217,10 @@ class PanelDriver {
    // True after displayGray() returned with its waveform still running; the
    // facade then completes it through displayFinish() before the next bus op.
    virtual bool grayRefreshInFlight() const { return false; }
 +  // Custom: starts the rest of a shortened page turn's drive. False when nothing is owed.
 +  virtual bool settleTextPage(EpdBus&) { return false; }
++  // Custom: sends the planes of the page expected next to the controller ahead of its turn.
++  virtual void preloadTextPage(EpdBus&, const uint8_t*, const uint8_t*, const uint8_t*) {}
    // Diagnostic four-gray comparison. The full frame is first rendered with
    // the controller's flashing OTP waveform; `custom*` is then rebuilt with the
    // driver's non-flashing grayscale path. Default drivers keep the OTP frame.
 diff --git a/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.cpp b/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.cpp
-index be09701d..6f028ec1 100644
+index be09701d..eb51c612 100644
 --- a/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.cpp
 +++ b/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.cpp
 @@ -104,6 +104,35 @@ constexpr TextWaveform kProNormal = {{0x00, 0x01, 0x04, 0x01, 0x0C, 0x01, 0x00,
@@ -95,7 +108,31 @@ index be09701d..6f028ec1 100644
  const Uc8179Config& uc8179DefaultConfig() {
    static const Uc8179Config cfg = {
        0x3F,                      // psr0: 0x3B + SHL for FreeInk's framebuffer orientation;
-@@ -810,9 +843,23 @@ void Uc8179Driver::displayTextPage(EpdBus& bus, bool turnOff) {
+@@ -159,6 +192,7 @@ PanelGeometry Uc8179Driver::geometry() const { return {_w, _h, _wb, _bufferSize}
+ // fill, no CDI/VCOM here — those are (re)asserted per refresh. OTP waveforms
+ // (PSR REG bit cleared at refresh), so no LUT upload.
+ void Uc8179Driver::initController(EpdBus& bus) {
++  _preloaded = false;
+   bus.cmd(CMD_PANEL_SETTING);
+   bus.data(_cfg.psr0);
+   bus.data(psr1());
+@@ -403,6 +437,7 @@ bool Uc8179Driver::displayGrayscaleBaseStart(EpdBus& bus, const uint8_t* fb, Ref
+ // reversal. SHL in PSR handles the horizontal panel direction for FreeInk's
+ // framebuffer convention. White padding fills the non-visible gates.
+ void Uc8179Driver::streamPlane(EpdBus& bus, uint8_t ramCmd, const uint8_t* fb, bool invert) {
++  _preloaded = false;
+   uint8_t row[128];
+   const uint16_t wb = _wb <= sizeof(row) ? _wb : sizeof(row);
+   bus.cmd(ramCmd);
+@@ -428,6 +463,7 @@ void Uc8179Driver::streamPlane(EpdBus& bus, uint8_t ramCmd, const uint8_t* fb, b
+ }
+ 
+ void Uc8179Driver::streamPlaneXor(EpdBus& bus, uint8_t ramCmd, const uint8_t* lhs, const uint8_t* rhs) {
++  _preloaded = false;
+   uint8_t row[128];
+   const uint16_t wb = _wb <= sizeof(row) ? _wb : sizeof(row);
+   bus.cmd(ramCmd);
+@@ -810,9 +846,23 @@ void Uc8179Driver::displayTextPage(EpdBus& bus, bool turnOff) {
                                   : page == Page::Periodic ? &kTextPeriodic
                                                            : &kTextNormal;
  #if FREEINK_DEVICE_X4PRO
@@ -119,7 +156,7 @@ index be09701d..6f028ec1 100644
    }
  #endif
    const uint8_t* profile = page == Page::Clean      ? kTextUc8279Clean
-@@ -820,6 +867,9 @@ void Uc8179Driver::displayTextPage(EpdBus& bus, bool turnOff) {
+@@ -820,6 +870,9 @@ void Uc8179Driver::displayTextPage(EpdBus& bus, bool turnOff) {
                             : page == Page::Periodic ? kTextUc8279Periodic
                                                      : kTextUc8279Normal;
    const uint8_t vcom = TextPagePolicy::defaultVcom(page) ? _vcomDc : TextPagePolicy::textVcom(_vcomDc);
@@ -129,7 +166,22 @@ index be09701d..6f028ec1 100644
    if (!_textAa.compose(TextPagePolicy::pass(page))) {
      _textAaRestoreOwed = false;
      _textAa.invalidate();
-@@ -839,6 +889,16 @@ void Uc8179Driver::displayTextPage(EpdBus& bus, bool turnOff) {
+@@ -827,8 +880,12 @@ void Uc8179Driver::displayTextPage(EpdBus& bus, bool turnOff) {
+     return;
+   }
+   bus.waitBusy("8179 text ready");
+-  streamPlane(bus, CMD_DTM1, _textAa.low());
+-  streamPlane(bus, CMD_DTM2, _textAa.high());
++  // The panel may already hold exactly these planes from preloadTextPage().
++  if (!_preloaded || !_textAa.predictionHolds()) {
++    streamPlane(bus, CMD_DTM1, _textAa.low());
++    streamPlane(bus, CMD_DTM2, _textAa.high());
++  }
++  _preloaded = false;
+   _textAaRestoreOwed = false;
+   bus.cmd(CMD_PANEL_SETTING);
+   bus.data(_cfg.psr0);
+@@ -839,6 +896,16 @@ void Uc8179Driver::displayTextPage(EpdBus& bus, bool turnOff) {
    bus.data(2);
    uint8_t row[GRAY_LUT_LEN] = {};
    memcpy(row, waveform->timing, sizeof(waveform->timing));
@@ -146,7 +198,7 @@ index be09701d..6f028ec1 100644
    bus.cmd(0x20);
    bus.data(row, GRAY_LUT_LEN);
    for (unsigned r = 0; r < 4; ++r) {
-@@ -859,6 +919,10 @@ void Uc8179Driver::displayTextPage(EpdBus& bus, bool turnOff) {
+@@ -859,6 +926,10 @@ void Uc8179Driver::displayTextPage(EpdBus& bus, bool turnOff) {
    // planes are already in controller RAM; a failed refresh discards it.
    int doses[4];
    textProfileDoses(profile, doses);
@@ -157,10 +209,29 @@ index be09701d..6f028ec1 100644
    _textAa.finish(doses[0], doses[1], doses[2], doses[3]);
    _textPolicy.shown(page);
    _grayRefreshedOnce = true;
-@@ -877,10 +941,54 @@ void Uc8179Driver::displayTextPage(EpdBus& bus, bool turnOff) {
+@@ -877,10 +948,73 @@ void Uc8179Driver::displayTextPage(EpdBus& bus, bool turnOff) {
    }
  }
  
++// Sends the page expected next while the shown one is being read. Its turn sends the planes again
++// unless they came out the same, so a wrong guess costs nothing but the time saved.
++void Uc8179Driver::preloadTextPage(EpdBus& bus, const uint8_t* bw, const uint8_t* lsb, const uint8_t* msb) {
++#if FREEINK_DEVICE_X4PRO
++  const TextPagePolicy::Page page = _textPolicy.next();
++  if (_pendingText || _pendingRefresh || !_isScreenOn || !_textAaRestoreOwed || !_textAa.onPanel() ||
++      _textAa.active() || !_textAa.pageValid() || _settleFrames != 0 || page == TextPagePolicy::Page::Clean) {
++    return;
++  }
++  _textAa.predict(bw, lsb, msb, TextPagePolicy::pass(page));
++  bus.waitBusy("8179 preload ready");
++  streamPlane(bus, CMD_DTM1, _textAa.predictedLow());
++  streamPlane(bus, CMD_DTM2, _textAa.predictedHigh());
++  _preloaded = true;
++#else
++  (void)bus, (void)bw, (void)lsb, (void)msb;
++#endif
++}
++
 +// A shortened page turn gives black and white less than the standard 18 frames
 +// and leaves a shadow. This drives the same pixels the same way for the rest.
 +bool Uc8179Driver::settleTextPage(EpdBus& bus) {
@@ -213,7 +284,7 @@ index be09701d..6f028ec1 100644
      _textAa.invalidate();
      _needFullClear = true;
 diff --git a/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.h b/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.h
-index 501e94d0..5c090ddc 100644
+index 501e94d0..634bc959 100644
 --- a/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.h
 +++ b/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.h
 @@ -22,6 +22,10 @@
@@ -227,29 +298,31 @@ index 501e94d0..5c090ddc 100644
  struct Uc8179Config {
    // PSR (0x00) byte 0, as written at INIT. The OEM writes 0x3B here (REG bit5=1)
    // and re-asserts (psr0 & 0xDF)=0x1B (REG=0 -> OTP LUTs) just before every PON.
-@@ -87,6 +91,7 @@ class Uc8179Driver : public PanelDriver {
+@@ -87,6 +91,8 @@ class Uc8179Driver : public PanelDriver {
    void displayFinish(EpdBus& bus, const uint8_t* fb) override;
    bool supportsAsyncDisplay() const override { return true; }
    bool grayRefreshInFlight() const override { return _pendingText; }
 +  bool settleTextPage(EpdBus& bus) override;
++  void preloadTextPage(EpdBus& bus, const uint8_t* bw, const uint8_t* lsb, const uint8_t* msb) override;
  
    void requestResync(uint8_t settlePasses) override;
    void skipInitialResync() override;
-@@ -209,6 +214,9 @@ class Uc8179Driver : public PanelDriver {
+@@ -209,6 +215,10 @@ class Uc8179Driver : public PanelDriver {
  
    // Async split state (see Uc8279Driver for the contract).
    bool _pendingRefresh = false;
 +  bool _customPll = false;
++  bool _preloaded = false;  // controller RAM holds the predicted planes of the next page
 +  unsigned long _textPageMs = 0;
 +  uint8_t _settleFrames = 0;  // 20 ms black and white frames the shown page still lacks
    bool _pendingText = false;  // one-pass text waveform started, not yet waited out
    bool _pendingTurnOff = false;
    bool _pendingPartial = false;  // this refresh used the PTIN/PTOUT partial path
 diff --git a/libs/display/FreeInkDisplay/src/driver/X4ProTextAa.h b/libs/display/FreeInkDisplay/src/driver/X4ProTextAa.h
-index 23943e1b..e1e89a0f 100644
+index 23943e1b..2d3a5bfc 100644
 --- a/libs/display/FreeInkDisplay/src/driver/X4ProTextAa.h
 +++ b/libs/display/FreeInkDisplay/src/driver/X4ProTextAa.h
-@@ -109,6 +109,18 @@ public:
+@@ -109,6 +109,43 @@ public:
    // HoldBlack passes also hold a pixel that stays gray.
    void setPassHoldsGray(bool on) { _passHoldsGray = on; }
    bool active() const { return _active; }
@@ -257,6 +330,31 @@ index 23943e1b..e1e89a0f 100644
 +  // Custom. A shortened turn leaves the pixels it changed short of drive ("fresh").
 +  // With catch-up on, the next page drives those again even where they stay the same.
 +  void setCatchUp(bool on) { _catchUp = on; }
++  // Custom. The codes composePass() will give a page if it comes next, kept apart from the shown page.
++  void predict(const uint8_t* bw, const uint8_t* lsb, const uint8_t* msb, TextPass pass) {
++    auto* lo = _storage + _size * 16;
++    auto* hi = _storage + _size * 17;
++    const auto* ink = _storage + _size * 3;
++    const auto* hot = _storage + _size * 12;
++    const auto* pageWhite = _storage + _size * 13;
++    const auto* pageBlack = _storage + _size * 14;
++    const bool holdBlack = pass == TextPass::HoldBlack;
++    for (uint32_t i = 0; i < _size; ++i) {
++      const uint8_t gray = lsb[i] | msb[i];
++      const uint8_t white = static_cast<uint8_t>(bw[i] & ~gray);
++      const uint8_t black = static_cast<uint8_t>(~(bw[i] | gray));
++      uint8_t hold = static_cast<uint8_t>(white & ~ink[i]);
++      if (_chargeValid && holdBlack) hold &= static_cast<uint8_t>(~hot[i]);
++      const uint8_t blackHold = holdBlack ? static_cast<uint8_t>(black & pageBlack[i]) : 0;
++      const uint8_t grayHold =
++          holdBlack && _passHoldsGray ? static_cast<uint8_t>(gray & ~(pageWhite[i] | pageBlack[i])) : 0;
++      lo[i] = static_cast<uint8_t>((gray & ~grayHold) | (white & ~hold));
++      hi[i] = static_cast<uint8_t>(white | blackHold | grayHold);
++    }
++  }
++  const uint8_t* predictedLow() const { return _storage + _size * 16; }
++  const uint8_t* predictedHigh() const { return _storage + _size * 17; }
++  bool predictionHolds() const { return memcmp(low(), predictedLow(), _size * 2) == 0; }
 +  // Codes for driving only the fresh pixels of the shown page again; the others hold.
 +  void keepFresh() {
 +    const auto* fresh = _storage + _size * 15;
@@ -268,17 +366,17 @@ index 23943e1b..e1e89a0f 100644
    bool onPanel() const { return _onPanel; }
    bool windowActive() const { return _active && _window.endRow != 0; }
    const uint8_t *base() const { return _storage; }
-@@ -312,7 +324,8 @@ public:
+@@ -312,7 +349,8 @@ public:
    }
  
  private:
 -  static constexpr uint32_t PLANES = 15;
-+  static constexpr uint32_t PLANES = 16;
++  static constexpr uint32_t PLANES = 18;
 +  bool _catchUp = false;
  
    // compose() for the non-Normal passes. Codes (high, low): 00 black,
    // 01 gray, 10 hold, 11 white.
-@@ -323,6 +336,7 @@ private:
+@@ -323,6 +361,7 @@ private:
      const auto* hot = _storage + _size * 12;
      auto* pageWhite = _storage + _size * 13;
      auto* pageBlack = _storage + _size * 14;
@@ -286,7 +384,7 @@ index 23943e1b..e1e89a0f 100644
      const bool holdWhite = _history && pass != TextPass::Clean;
      const bool holdBlack = _history && _pageValid && pass == TextPass::HoldBlack;
      const bool useHot = _chargeValid && pass == TextPass::HoldBlack;
-@@ -333,7 +347,14 @@ private:
+@@ -333,7 +372,14 @@ private:
        const uint8_t black = static_cast<uint8_t>(~(_storage[i] | gray));
        uint8_t hold = holdWhite ? static_cast<uint8_t>(white & ~ink[i]) : 0;
        if (useHot) hold &= static_cast<uint8_t>(~hot[i]);
