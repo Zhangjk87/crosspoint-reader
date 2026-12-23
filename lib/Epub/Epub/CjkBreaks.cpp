@@ -1,9 +1,9 @@
 #include "CjkBreaks.h"
 
 #include <Utf8.h>
+#include <custom_cjk.h>
 
 #include "TokenBoundary.h"
-#include "custom_cjk.h"
 
 namespace CjkBreaks {
 

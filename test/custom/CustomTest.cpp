@@ -1,4 +1,5 @@
 #include <Epub/CjkBreaks.h>
+#include <custom_cjk.h>
 #include <custom_tls.h>
 #include <gtest/gtest.h>
 
@@ -95,4 +96,17 @@ TEST(CustomTls, VerifiesOnlyTheServerAndGitHub) {
   EXPECT_FALSE(verifies("http://box.tail1.ts.net/api"));
   EXPECT_FALSE(verifies("https://evilgithub.com/"));
   EXPECT_FALSE(verifies("https://example.org/github.com"));
+}
+
+TEST(CustomCjk, SqueezesPairedPunctuation) {
+  using custom_cjk::squeeze;
+  EXPECT_EQ(squeeze(0x3002, 432, 0x201D, 432), -216);  // 。”
+  EXPECT_EQ(squeeze(0x3002, 432, 0x201D, 216), -216);  // 。 before a narrow ”
+  EXPECT_EQ(squeeze(0xFF1A, 432, 0x201C, 432), -216);  // ：“
+  EXPECT_EQ(squeeze(0x201D, 432, 0xFF0C, 432), -216);  // ”，
+  EXPECT_EQ(squeeze(0x201D, 216, 0xFF0C, 432), 0);     // a narrow ” has no blank half
+  EXPECT_EQ(squeeze(0x300A, 432, 0x201C, 216), 0);     // 《 before a narrow “
+  EXPECT_EQ(squeeze(0xFF1F, 430, 0x201D, 430), -172);  // ？”
+  EXPECT_EQ(squeeze(0x3002, 432, 0x4E2D, 432), 0);     // 。中
+  EXPECT_EQ(squeeze('.', 100, '"', 100), 0);
 }

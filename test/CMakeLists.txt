@@ -42,6 +42,7 @@ target_compile_options(crosspoint_test_common INTERFACE
 enable_testing()
 include(GoogleTest)
 
+include_directories(${CMAKE_CURRENT_SOURCE_DIR}/../lib/CustomCjk)
 add_subdirectory(streaming_json_parser)
 add_subdirectory(release_json_parser)
 add_subdirectory(differential_rounding)

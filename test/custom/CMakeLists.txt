@@ -10,6 +10,7 @@ add_executable(CustomTest
 
 target_include_directories(CustomTest PRIVATE
   ../../src
+  ../../lib/CustomCjk
   ../../lib/CustomTls
   ../../lib/Epub
   ../../lib/Utf8

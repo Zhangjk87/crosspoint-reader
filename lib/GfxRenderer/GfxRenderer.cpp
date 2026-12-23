@@ -16,6 +16,7 @@
 #include <TextScan.h>
 #include <TtfEpdFont.h>
 #include <Utf8.h>
+#include <custom_cjk.h>
 
 #include <algorithm>
 
@@ -875,6 +876,7 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
       const auto kernFP = prevFromSmallFont == fromSmallFont
                               ? kernUnlessShaped(glyphFont, prevCp, cp, style, shapedText)
                               : 0;  // 4.4 fixed-point kern
+      prevAdvanceFP += custom_cjk::squeeze(prevCp, prevAdvanceFP, cp, glyph ? glyph->advanceX : 0);
       lastBaseX += fp4::toPixel(prevAdvanceFP + kernFP) + trackingUnlessShaped(prevCp, cp, tracking, shapedText);
     }
 
@@ -2380,7 +2382,14 @@ int GfxRenderer::getKerning(const int fontId, const uint32_t leftCp, const uint3
                             const EpdFontFamily::Style style, const int8_t tracking) const {
   const auto fontIt = fontMap.find(fontId);
   if (fontIt == fontMap.end()) return 0;
-  const int kernFP = fontIt->second.getKerning(leftCp, rightCp, style);      // 4.4 fixed-point
+  int kernFP = fontIt->second.getKerning(leftCp, rightCp, style);  // 4.4 fixed-point
+  if (custom_cjk::isPunctuationPair(leftCp, rightCp)) {
+    EpdGlyph scratch;
+    const EpdGlyph* left = fontIt->second.getGlyphMetrics(leftCp, scratch, style);
+    const int32_t leftAdvance = left ? left->advanceX : 0;
+    const EpdGlyph* right = fontIt->second.getGlyphMetrics(rightCp, scratch, style);
+    kernFP += custom_cjk::squeeze(leftCp, leftAdvance, rightCp, right ? right->advanceX : 0);
+  }
   return fp4::toPixel(kernFP) + trackingBetween(leftCp, rightCp, tracking);  // snap 4.4 fixed-point to nearest pixel
 }
 
@@ -2470,6 +2479,7 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
         }
       }
       if (prevCp != 0) {
+        prevAdvanceFP += custom_cjk::squeeze(prevCp, prevAdvanceFP, cp, advFP);
         widthPx += fp4::toPixel(prevAdvanceFP) + trackingBetween(prevCp, cp, tracking);
       }
       prevAdvanceFP = scaledGlyph::advanceFP(advFP, isSupSub, isSmallCap, fromSmallFont);
@@ -2526,6 +2536,7 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
       const auto kernFP = prevFromSmallFont == fromSmallFont
                               ? kernUnlessShaped(glyphFont, prevCp, cp, style, shapedText)
                               : 0;  // 4.4 fixed-point kern
+      prevAdvanceFP += custom_cjk::squeeze(prevCp, prevAdvanceFP, cp, glyph ? glyph->advanceX : 0);
       widthPx += fp4::toPixel(prevAdvanceFP + kernFP) + trackingUnlessShaped(prevCp, cp, tracking, shapedText);
     }
     prevAdvanceFP =
