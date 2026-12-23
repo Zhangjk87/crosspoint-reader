@@ -464,13 +464,9 @@ bool EpubReaderActivity::anyButtonPressed() const {
 
 // custom: once the reader has rested on a page, finish the shortened page turn.
 void EpubReaderActivity::settlePageTick() {
-  if (settledRenderMs == lastRenderCompleteMs) return;
-  if (seenRenderMs != lastRenderCompleteMs) {
-    // A turn during the settle has to wait for it, so someone flipping quickly gets a longer pause first.
-    settleAfterMs = lastRenderCompleteMs - seenRenderMs < 1500 ? 1000 : 300;
-    seenRenderMs = lastRenderCompleteMs;
-  }
-  if (millis() - lastRenderCompleteMs < settleAfterMs) return;
+  // Only pages turned while flipping quickly need it, and a turn during the settle has to wait for it.
+  constexpr unsigned long kSettleAfterMs = 700;
+  if (settledRenderMs == lastRenderCompleteMs || millis() - lastRenderCompleteMs < kSettleAfterMs) return;
   if (buttonContactClosed() || anyButtonPressed() || pendingManualTurn != 0) return;
   RenderLock lock(RenderLock::Mode::Try);
   if (!lock.ownsLock() || overlay != Overlay::None) return;

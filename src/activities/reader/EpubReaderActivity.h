@@ -65,10 +65,7 @@ class EpubReaderActivity final : public ReaderActivity {
   int idlePrewarmOffset = 0;
   bool idlePrewarmBackward = false;
   unsigned long lastRenderCompleteMs = 0;
-  // custom: settlePageTick()'s last finished render, last seen render, and pause for that one.
-  unsigned long settledRenderMs = 0;
-  unsigned long seenRenderMs = 0;
-  unsigned long settleAfterMs = 0;
+  unsigned long settledRenderMs = 0;  // custom: the render settlePageTick() last handled
   bool bookmarkRemoved = false;
   std::vector<BookmarkEntry> cachedBookmarks;
   bool recentsEntryRemoved = false;
