@@ -1,14 +1,17 @@
 diff --git a/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.cpp b/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.cpp
-index be09701d..c5fa842b 100644
+index be09701d..74687ee4 100644
 --- a/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.cpp
 +++ b/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.cpp
-@@ -104,6 +104,19 @@ constexpr TextWaveform kProNormal = {{0x00, 0x01, 0x04, 0x01, 0x0C, 0x01, 0x00,
+@@ -104,6 +104,35 @@ constexpr TextWaveform kProNormal = {{0x00, 0x01, 0x04, 0x01, 0x0C, 0x01, 0x00,
  // Same shift on periodic turns. Held white still gets W2 at frames 7-8.
  constexpr TextWaveform kProPeriodic = {{0x00, 0x01, 0x04, 0x01, 0x02, 0x01, 0x00, 0x0A, 0x01, 0x01, 0x00, 0x01},
                                         {{0x2A, 0xA0}, {0x02, 0x00}, {0x58, 0x00}, {0x55, 0x40}}};
 +// Custom shorter page turns: only the long black and white phase loses frames,
 +// so black and white keep equal opposite drive and gray keeps B5 W1.
 +// Fast: black and white 11 frames. Fastest: 7, and 9 on periodic turns.
++// Frames count 20 ms as above, but run as two of 10 ms: the drive time is the
++// same, and the controller's idle frames around a refresh take half as long.
++constexpr uint8_t PLL_100_HZ = 0x0B;
 +constexpr TextWaveform kProNormalFast[2] = {
 +    {{0x00, 0x01, 0x04, 0x01, 0x05, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01},
 +     {{0x2A, 0x80}, {0x00, 0x00}, {0x58, 0x00}, {0x55, 0x00}}},
@@ -19,10 +22,23 @@ index be09701d..c5fa842b 100644
 +     {{0x2A, 0xA0}, {0x02, 0x00}, {0x58, 0x00}, {0x55, 0x40}}},
 +    {{0x00, 0x01, 0x04, 0x01, 0x02, 0x01, 0x00, 0x01, 0x01, 0x01, 0x00, 0x01},
 +     {{0x2A, 0xA0}, {0x02, 0x00}, {0x58, 0x00}, {0x55, 0x40}}}};
++
++// textProfileDoses() for a waveform above: 0 = black ... 3 = white.
++void customDoses(const TextWaveform& w, int doses[4]) {
++  for (unsigned code = 0; code < 4; ++code) {
++    doses[code] = 0;
++    for (unsigned phase = 0; phase < 8; ++phase) {
++      const uint8_t* group = w.timing + (phase / 4) * 6;
++      const unsigned level = (w.level[3 - code][phase / 4] >> (6 - 2 * (phase % 4))) & 3;
++      const int frames = group[1 + phase % 4] * group[5];
++      doses[code] += level == 1 ? frames : level == 2 ? -frames : 0;
++    }
++  }
++}
  #endif
  
  // OEM XTF_PRE_BW_MID conditioning waveform. Each row is command-prefixed:
-@@ -119,6 +132,10 @@ const uint8_t kGrayPreBwMid[5][43] = {
+@@ -119,6 +148,10 @@ const uint8_t kGrayPreBwMid[5][43] = {
  };
  }  // namespace
  
@@ -33,19 +49,65 @@ index be09701d..c5fa842b 100644
  const Uc8179Config& uc8179DefaultConfig() {
    static const Uc8179Config cfg = {
        0x3F,                      // psr0: 0x3B + SHL for FreeInk's framebuffer orientation;
-@@ -813,6 +830,10 @@ void Uc8179Driver::displayTextPage(EpdBus& bus, bool turnOff) {
+@@ -810,9 +843,15 @@ void Uc8179Driver::displayTextPage(EpdBus& bus, bool turnOff) {
+                                  : page == Page::Periodic ? &kTextPeriodic
+                                                           : &kTextNormal;
+ #if FREEINK_DEVICE_X4PRO
++  bool customFast = false;
    if (BoardConfig::isX4Pro()) {
      if (page == Page::Normal) waveform = &kProNormal;
      if (page == Page::Periodic) waveform = &kProPeriodic;
 +    if (const uint8_t speed = customTextSpeed; speed == 1 || speed == 2) {
 +      if (page == Page::Normal) waveform = &kProNormalFast[speed - 1];
 +      if (page == Page::Periodic) waveform = &kProPeriodicFast[speed - 1];
++      customFast = page == Page::Normal || page == Page::Periodic;
 +    }
    }
  #endif
    const uint8_t* profile = page == Page::Clean      ? kTextUc8279Clean
+@@ -839,6 +878,16 @@ void Uc8179Driver::displayTextPage(EpdBus& bus, bool turnOff) {
+   bus.data(2);
+   uint8_t row[GRAY_LUT_LEN] = {};
+   memcpy(row, waveform->timing, sizeof(waveform->timing));
++#if FREEINK_DEVICE_X4PRO
++  if (customFast) {
++    for (const unsigned i : {1, 2, 3, 4, 7, 8, 9, 10}) row[i] *= 2;
++  }
++  if (customFast || _customPll) {
++    bus.cmd(CMD_PLL_CONTROL);
++    bus.data(customFast ? PLL_100_HZ : PLL_50_HZ);
++    _customPll = customFast;
++  }
++#endif
+   bus.cmd(0x20);
+   bus.data(row, GRAY_LUT_LEN);
+   for (unsigned r = 0; r < 4; ++r) {
+@@ -859,6 +908,9 @@ void Uc8179Driver::displayTextPage(EpdBus& bus, bool turnOff) {
+   // planes are already in controller RAM; a failed refresh discards it.
+   int doses[4];
+   textProfileDoses(profile, doses);
++#if FREEINK_DEVICE_X4PRO
++  if (customFast) customDoses(*waveform, doses);
++#endif
+   _textAa.finish(doses[0], doses[1], doses[2], doses[3]);
+   _textPolicy.shown(page);
+   _grayRefreshedOnce = true;
+@@ -881,6 +933,13 @@ void Uc8179Driver::finishTextPage(EpdBus& bus) {
+   if (!_pendingText) return;
+   _pendingText = false;
+   bus.waitRefreshComplete("UC8179 one-pass text AA");
++#if FREEINK_DEVICE_X4PRO
++  if (_customPll) {
++    bus.cmd(CMD_PLL_CONTROL);
++    bus.data(PLL_50_HZ);
++    _customPll = false;
++  }
++#endif
+   if (bus.isBusy()) {
+     _textAa.invalidate();
+     _needFullClear = true;
 diff --git a/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.h b/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.h
-index 501e94d0..dd5493fd 100644
+index 501e94d0..0dc19584 100644
 --- a/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.h
 +++ b/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.h
 @@ -22,6 +22,10 @@
@@ -59,3 +121,11 @@ index 501e94d0..dd5493fd 100644
  struct Uc8179Config {
    // PSR (0x00) byte 0, as written at INIT. The OEM writes 0x3B here (REG bit5=1)
    // and re-asserts (psr0 & 0xDF)=0x1B (REG=0 -> OTP LUTs) just before every PON.
+@@ -209,6 +213,7 @@ class Uc8179Driver : public PanelDriver {
+ 
+   // Async split state (see Uc8279Driver for the contract).
+   bool _pendingRefresh = false;
++  bool _customPll = false;
+   bool _pendingText = false;  // one-pass text waveform started, not yet waited out
+   bool _pendingTurnOff = false;
+   bool _pendingPartial = false;  // this refresh used the PTIN/PTOUT partial path
