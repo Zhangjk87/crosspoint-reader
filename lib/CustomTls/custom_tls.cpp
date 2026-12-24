@@ -4,6 +4,10 @@
 #include <SecureHttpClient.h>
 #include <TrustedTime.h>
 
+#if !defined(WOLFSSL_SP_384) || !defined(WOLFSSL_SHA384)
+#error "Without P-384 and SHA-384, wolfSSL rejects GitHub's and the sync server's certificates"
+#endif
+
 namespace custom_tls {
 
 namespace {
