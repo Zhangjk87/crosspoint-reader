@@ -42,6 +42,10 @@ jobs:
         with:
           name: firmware-x4pro-custom
           path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-license
+          path: dist
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -52,9 +56,10 @@ jobs:
           tag="${version}+custom.${BUILD}"
           asset="crosspoint-${tag}-x4pro.bin"
           grep -aqF "$tag" dist/firmware.bin
+          test -s dist/LICENSE
           mv dist/firmware.bin "$asset"
-          gh release create "$tag" "$asset" --draft --target "$GITHUB_SHA" --title "$tag" \
+          gh release create "$tag" "$asset" dist/LICENSE --draft --target "$GITHUB_SHA" --title "$tag" \
             --notes "Custom X4 Pro build from ${GITHUB_SHA}."
           # The reader looks for this exact name, so stop if GitHub changed it.
-          test "$(gh release view "$tag" --json assets --jq '.assets[0].name')" = "$asset"
+          gh release view "$tag" --json assets --jq '.assets[].name' | grep -qxF "$asset"
           gh release edit "$tag" --draft=false --latest
